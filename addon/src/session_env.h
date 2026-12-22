@@ -212,6 +212,13 @@ inline CompositorEnvMerge mergeCompositorEnv(const std::string &existing,
     return {true, out};
 }
 
+// True when XDG_CURRENT_DESKTOP identifies a Cinnamon session
+// (case-insensitive substring match, handling colon-separated lists such as
+// "X-Cinnamon").
+inline bool isCinnamonDesktop(const char *currentDesktop) {
+    return session_env_detail::containsCI(currentDesktop, "Cinnamon");
+}
+
 // Classify how `currentDesktop` (XDG_CURRENT_DESKTOP) delivers env vars.
 // `sessionType` (XDG_SESSION_TYPE) is used only to label the descriptor.
 //
@@ -276,7 +283,7 @@ inline SessionEnvInfo classifySessionEnv(const char *sessionType,
     // input-method-v2 / text-input-v3, so accept a missing/empty GTK_IM_MODULE
     // when checking the live environment.
     if (sessionType && std::strcmp(sessionType, "wayland") == 0 &&
-        containsCI(currentDesktop, "Cinnamon")) {
+        isCinnamonDesktop(currentDesktop)) {
         info.allowsMissingGtkImModule = true;
     }
 

@@ -112,6 +112,16 @@ To make it permanent, export the variable for your graphical session the way you
 
 `kf6` additionally gives KDE theme integration. This is a LibreOffice configuration, not an addon setting.
 
+## Cinnamon 6.8 Wayland: character ordering and restarting fcitx5
+
+**Symptom:** In native Wayland applications on Cinnamon 6.8 (`muffin`), fast typing across a mapped key could reorder or drop characters, and pressing Enter, Backspace, or an arrow key immediately after a mapped key can still take effect before the pending character appears.
+
+**Cause:** `muffin` 6.8 defers `zwp_text_input_v3.done()` to an idle callback on the compositor main loop, whereas keys re-injected through `zwp_virtual_keyboard_v1` dispatch immediately. When a pending character and the next key travel on separate channels (or as two commits within the same `.done()` cycle), the later key can overtake or displace the pending text.
+
+**Status and limitation:** The native Wayland input-method path requires `fcitx5` to be selected as the session input method (`run_im fcitx5` in `~/.xinputrc`, e.g. via `im-config -n fcitx5`). On Cinnamon `wayland_v2` contexts, the addon merges a pending character with a following printable key (including Space) into a single atomic `commitString()`, which eliminates reordering for printable input without changing behavior on other desktops or X11/XIM/DBus frontends. As a trade-off, because the pending character and a following Space arrive as one combined insert on Cinnamon `wayland_v2`, apps that evaluate each insert separately (such as monkeytype.com, issue #90) can miss the letter. Non-printable keys such as Enter, Backspace, and arrow keys cannot be sent as `commitString()` text and are still re-injected via the virtual keyboard, so they can still overtake pending text on `muffin` 6.8.
+
+**Restarting fcitx5:** On Cinnamon 6.8 Wayland, `muffin` starts `fcitx5` with a private `WAYLAND_SOCKET`. Running `fcitx5 -r -d` causes a clean exit that `muffin` logs as `fcitx5 exited on its own; not relaunching` instead of restarting it; log out and back in after reinstalling the addon so `muffin` starts the updated process cleanly.
+
 ## Umlauts not appearing
 
 1. Make sure you're switched to "Schnelle Umlaute" input method (<kbd>Ctrl</kbd> + <kbd>Space</kbd>)
