@@ -10,6 +10,7 @@
 #include "EnvSetup.h"
 #include "MappingListModel.h"
 #include "SingleInstance.h"
+#include "TabFocusTracker.h"
 
 int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
@@ -40,10 +41,13 @@ int main(int argc, char *argv[]) {
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
     EnvSetup envSetup;
+    TabFocusTracker tabFocusTracker;
 
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("envSetup"),
                                              &envSetup);
+    engine.rootContext()->setContextProperty(
+        QStringLiteral("tabFocusTracker"), &tabFocusTracker);
     engine.rootContext()->setContextProperty(
         QStringLiteral("appVersion"),
         QCoreApplication::applicationVersion());
@@ -67,6 +71,7 @@ int main(int argc, char *argv[]) {
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
     if (window) {
         window->installEventFilter(new ClickOutsideDefocus(window));
+        window->installEventFilter(&tabFocusTracker);
         SingleInstance::registerOnWindow(window);
     }
     return app.exec();

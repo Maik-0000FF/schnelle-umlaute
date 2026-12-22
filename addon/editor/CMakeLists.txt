@@ -18,6 +18,7 @@ set(EDITOR_SRCS
     ProfileListModel.cpp
     SettingsModel.cpp
     SingleInstance.cpp
+    TabFocusTracker.h
     keycombo.cpp
 )
 
@@ -52,6 +53,7 @@ qt_add_qml_module(schnelle-umlaute-editor
         components/MappingRow.qml
         components/EmptyState.qml
         components/Footer.qml
+        components/ScrollPage.qml
         components/SettingsCard.qml
         components/SettingRow.qml
         components/LabeledRangeSlider.qml

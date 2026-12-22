@@ -18,15 +18,9 @@ Item {
             Theme.highlightText, Theme.border);
     }
 
-    ScrollView {
+    ScrollPage {
         id: scroll
         anchors.fill: parent
-        clip: true
-        ScrollBar.vertical.policy: ScrollBar.AsNeeded
-        ScrollBar.horizontal.policy: ScrollBar.AsNeeded
-
-        readonly property int minContentWidth: 484
-        contentWidth: Math.max(root.width, scroll.minContentWidth)
 
         ColumnLayout {
             width: scroll.contentWidth
