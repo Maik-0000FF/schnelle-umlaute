@@ -213,8 +213,8 @@ inline CompositorEnvMerge mergeCompositorEnv(const std::string &existing,
 }
 
 // True when XDG_CURRENT_DESKTOP identifies a Cinnamon session
-// (case-insensitive substring match, handling colon-separated lists such as
-// "X-Cinnamon").
+// (case-insensitive substring match, so "X-Cinnamon" and colon-separated
+// lists both work).
 inline bool isCinnamonDesktop(const char *currentDesktop) {
     return session_env_detail::containsCI(currentDesktop, "Cinnamon");
 }
