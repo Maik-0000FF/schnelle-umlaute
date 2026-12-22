@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -20,6 +21,7 @@
 #include <fcitx/instance.h>
 #include <fcitx/userinterface.h>
 #include "app_filter.h"
+#include "commit_strategy.h"
 #include "config.h"
 #include "hand_classifier.h"
 #include "mappings_loader.h"
@@ -50,6 +52,8 @@ class SchnelleUmlauteEngine final : public InputMethodEngineV2 {
 public:
     SchnelleUmlauteEngine(Instance *instance)
         : instance_(instance),
+          isCinnamonDesktop_(
+              isCinnamonDesktop(std::getenv("XDG_CURRENT_DESKTOP"))),
           factory_([](InputContext &) { return new SchnelleUmlauteState; }) {
         instance_->inputContextManager().registerProperty(
             "schnelle-umlaute-state", &factory_);
@@ -424,21 +428,40 @@ public:
         // =========================================
         // Window elapsed but a key arrived before the timeout timer fired:
         // commit the pending char now (this also clears the trigger preview,
-        // mirroring the timeout callback's teardown). A Space is committed
-        // separately in its own event-loop turn so per-event apps receive two
-        // single-character inserts instead of one "a " (issue #90); see
-        // scheduleSpaceCommit(). Modifier combinations (Ctrl+Space) are
-        // excluded so shortcuts are not swallowed; any other key falls
-        // through and continues as a normal key.
+        // mirroring the timeout callback's teardown). On non-atomic frontends,
+        // a Space is committed separately in its own event-loop turn so
+        // per-event apps receive two single-character inserts instead of one
+        // "a " (issue #90); see scheduleSpaceCommit(). On Cinnamon wayland_v2,
+        // a non-modifier Space or unmapped printable key is merged into one
+        // atomic commitString() with the pending character, while mapped keys,
+        // non-printable keys, and modifier combinations (e.g. Ctrl+Space,
+        // Ctrl+c) commit the pending character and continue normally.
         if (state->waitingKey_ &&
             state->isTimeoutExpired(getEffectiveDelay(state))) {
-            commitPendingKey(ic, state);
-
             if (key.sym() == FcitxKey_space && !hasModifiers(key)) {
-                scheduleSpaceCommit(ic, state);
+                if (usesAtomicCommit(ic)) {
+                    if (state->inputKeyPressed_) {
+                        state->armCommittedFromWaiting();
+                    }
+                    commitPendingWithSuffix(ic, state, " ");
+                } else {
+                    commitPendingKey(ic, state);
+                    scheduleSpaceCommit(ic, state);
+                }
                 keyEvent.filterAndAccept();
                 return;
             }
+            if (shouldMergePendingWithKey(usesAtomicCommit(ic), true,
+                                          hasModifiers(key), keyChar) &&
+                umlautMap_.find(keyChar) == umlautMap_.end()) {
+                if (state->inputKeyPressed_) {
+                    state->armCommittedFromWaiting();
+                }
+                commitPendingWithSuffix(ic, state, keyChar);
+                keyEvent.filterAndAccept();
+                return;
+            }
+            commitPendingKey(ic, state);
         }
 
         // =========================================
@@ -556,16 +579,28 @@ public:
                 // 2). Capture waitingKeyTime_/startTimeUsec_ now, before
                 // commitPendingKey() clears the waiting gesture.
                 state->armCommittedFromWaiting();
-                commitPendingKey(ic, state);
                 if (key.sym() == FcitxKey_space && !hasModifiers(key)) {
-                    // The space is committed separately in its own event-loop
-                    // turn so per-event apps receive two single-character
-                    // inserts instead of one "a " (issue #90). See
-                    // scheduleSpaceCommit() for the transport rationale.
-                    scheduleSpaceCommit(ic, state);
+                    if (usesAtomicCommit(ic)) {
+                        commitPendingWithSuffix(ic, state, " ");
+                    } else {
+                        commitPendingKey(ic, state);
+                        // The space is committed separately in its own
+                        // event-loop turn so per-event apps receive two
+                        // single-character inserts instead of one "a "
+                        // (issue #90). See scheduleSpaceCommit() for the
+                        // transport rationale.
+                        scheduleSpaceCommit(ic, state);
+                    }
                     keyEvent.filterAndAccept();
                     return;
                 }
+                if (shouldMergePendingWithKey(usesAtomicCommit(ic), true,
+                                              hasModifiers(key), keyChar)) {
+                    commitPendingWithSuffix(ic, state, keyChar);
+                    keyEvent.filterAndAccept();
+                    return;
+                }
+                commitPendingKey(ic, state);
                 // Non-Space leader (arrow): the plain char is committed, the
                 // leader passes through as a normal key. The committed char
                 // and the raw leader travel on separate channels, so in
@@ -613,8 +648,14 @@ public:
                         // commit and continue typing.  Matches the immediate-
                         // commit behavior of non-Alt leaders with single
                         // output.
+                        const bool emitLeaderChar =
+                            isPrintableCommitChar(keyChar);
+                        const bool mergeAtomic =
+                            emitLeaderChar && usesAtomicCommit(ic);
                         ic->inputPanel().reset();
-                        ic->commitString(it->second[0]);
+                        ic->commitString(mergeAtomic
+                                             ? (it->second[0] + keyChar)
+                                             : it->second[0]);
                         recordUsage(*state->cyclingInput_, it->second[0]);
                         ic->updatePreedit();
                         state->recentlyCommitted_ = true;
@@ -633,9 +674,7 @@ public:
                         state->consumedAltCode_ = 0;
                         // Emit the leader's character if printable so it
                         // appears as typed text instead of an Alt shortcut.
-                        if (!keyChar.empty() &&
-                            (keyChar.size() > 1 ||
-                             static_cast<unsigned char>(keyChar[0]) >= ' ')) {
+                        if (emitLeaderChar && !mergeAtomic) {
                             ic->commitString(keyChar);
                         }
                         keyEvent.filterAndAccept();
@@ -854,7 +893,34 @@ public:
         // =========================================
         // OTHER KEYS - Reset state
         // PREEDIT: Commit the preedit as-is, then let the key through
+        // (On Cinnamon wayland_v2, merge pending output + printable key into
+        // one atomic commitString to prevent text-input-v3/virtual-keyboard
+        // races. Non-printable keys such as Enter, Backspace, and arrow keys
+        // are delivered separately via virtual-keyboard re-injection and can
+        // still overtake pending text on muffin 6.8.)
         // =========================================
+        const bool hadWaiting = state->waitingKey_.has_value();
+        const bool hadPending = hadWaiting || state->cyclingInput_.has_value();
+        if (shouldMergePendingWithKey(usesAtomicCommit(ic), hadPending,
+                                      hasModifiers(key) && !didAltBypass,
+                                      keyChar)) {
+            bool merged = false;
+            if (hadWaiting) {
+                if (state->inputKeyPressed_) {
+                    state->armCommittedFromWaiting();
+                }
+                commitPendingWithSuffix(ic, state, keyChar);
+                merged = true;
+            } else {
+                merged = commitCyclingWithSuffix(ic, state, keyChar);
+            }
+            state->altGestureSession_ = false;
+            state->consumedAltCode_ = 0;
+            if (merged) {
+                keyEvent.filterAndAccept();
+                return;
+            }
+        }
         commitPendingKey(ic, state);
         commitCyclingValue(ic, state);
         // Clean up stale Alt gesture state
@@ -864,9 +930,7 @@ public:
         // that would trigger application shortcuts (Alt+v → menu etc.).
         // Emit printable characters through commitString and consume the
         // event so the Alt modifier doesn't leak to the application.
-        if (didAltBypass && !keyChar.empty() &&
-            (keyChar.size() > 1 ||
-             static_cast<unsigned char>(keyChar[0]) >= ' ')) {
+        if (didAltBypass && isPrintableCommitChar(keyChar)) {
             ic->commitString(keyChar);
             state->recentlyCommitted_ = true;
             keyEvent.filterAndAccept();
@@ -1517,16 +1581,27 @@ private:
             });
     }
 
-    void commitPendingKey(InputContext *ic, SchnelleUmlauteState *state) {
+    bool usesAtomicCommit(const InputContext *ic) const {
+        return ic &&
+               isAtomicCommitFrontend(ic->frontendName(), isCinnamonDesktop_);
+    }
+
+    void commitPendingWithSuffix(InputContext *ic, SchnelleUmlauteState *state,
+                                 const std::string &suffix) {
         if (!state->waitingKey_)
             return;
         hideTriggerOverlay(state);
+        const std::string combined = *state->waitingKey_ + suffix;
         ic->inputPanel().reset();
-        ic->commitString(*state->waitingKey_);
+        ic->commitString(combined);
         ic->updatePreedit();
         state->resetWaitingGesture();
         state->cancelTimeout();
         state->recentlyCommitted_ = true;
+    }
+
+    void commitPendingKey(InputContext *ic, SchnelleUmlauteState *state) {
+        commitPendingWithSuffix(ic, state, "");
     }
 
     // Deliver the trailing space of a char+space commit in its own event-loop
@@ -1574,19 +1649,22 @@ private:
         state->recentlyCommitted_ = true;
     }
 
-    void commitCyclingValue(InputContext *ic, SchnelleUmlauteState *state) {
+    bool commitCyclingWithSuffix(InputContext *ic, SchnelleUmlauteState *state,
+                                 const std::string &suffix) {
         if (!state->cyclingInput_)
-            return;
+            return false;
         const auto cyclingInput = *state->cyclingInput_;
         state->cancelTimeout(); // Cancel any deferred commit timer
+        bool committed = false;
         auto it = umlautMap_.find(cyclingInput);
         if (it != umlautMap_.end() &&
             state->cyclingIndex_ < it->second.size()) {
             ic->inputPanel().reset();
-            ic->commitString(it->second[state->cyclingIndex_]);
+            ic->commitString(it->second[state->cyclingIndex_] + suffix);
             recordUsage(cyclingInput, it->second[state->cyclingIndex_]);
             ic->updatePreedit();
             state->recentlyCommitted_ = true;
+            committed = true;
         }
         state->resetWaitingGesture();
         state->resetCycling();
@@ -1598,6 +1676,11 @@ private:
         // KWin Wayland auto-repeat gap it guards is untouched.
         state->altGestureSession_ = false;
         overlayHide();
+        return committed;
+    }
+
+    void commitCyclingValue(InputContext *ic, SchnelleUmlauteState *state) {
+        commitCyclingWithSuffix(ic, state, "");
     }
 
     // are valid (e.g. mapping a key to " " so terminal commands skip history).
@@ -1944,6 +2027,9 @@ private:
     }
 
     Instance *instance_;
+    // Cached once at startup from XDG_CURRENT_DESKTOP so keyEvent() never
+    // calls std::getenv().
+    const bool isCinnamonDesktop_;
     SchnelleUmlauteConfig config_;
     // What getConfig() returns to fcitx5-config-qt / KDE KCM. Holds a
     // single ExternalOption so the configtool fast-paths past the dialog

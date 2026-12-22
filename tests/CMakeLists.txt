@@ -429,3 +429,34 @@ target_compile_definitions(testthemesync PRIVATE
     PALETTES_QML_PATH="${PROJECT_SOURCE_DIR}/palette/Palettes.qml")
 add_test(NAME testthemesync COMMAND testthemesync)
 set_tests_properties(testthemesync PROPERTIES TIMEOUT 10)
+
+# Pure atomic-commit helper rules (commit_strategy.h) for Wayland
+# input-method-v2 / text-input-v3 frontends. No fcitx/Qt runtime needed.
+add_executable(testcommitstrategy testcommitstrategy.cpp)
+target_include_directories(testcommitstrategy PRIVATE ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(testcommitstrategy PRIVATE ${SU_TEST_WARN_FLAGS})
+add_test(NAME testcommitstrategy COMMAND testcommitstrategy)
+set_tests_properties(testcommitstrategy PROPERTIES TIMEOUT 10)
+
+# End-to-end tests for Cinnamon-only atomic wayland_v2 commit handling
+# (Cinnamon 6.8 / muffin text-input-v3 + virtual-keyboard ordering). Uses a
+# MockFrontendInputContext to exercise the real ic->frontendName() gate and runs
+# under both Cinnamon and non-Cinnamon XDG_CURRENT_DESKTOP values.
+add_executable(testwaylandv2 testwaylandv2.cpp)
+target_include_directories(testwaylandv2 PRIVATE
+    ${CMAKE_CURRENT_BINARY_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${PROJECT_SOURCE_DIR})
+target_compile_options(testwaylandv2 PRIVATE ${SU_TEST_WARN_FLAGS})
+target_link_libraries(testwaylandv2 Fcitx5::Core Fcitx5::Module::TestFrontend Fcitx5::Module::TestIM)
+add_dependencies(testwaylandv2 copy-addon-conf copy-im-conf schnelle-umlaute)
+
+add_test(NAME testwaylandv2_cinnamon COMMAND testwaylandv2 cinnamon)
+set_tests_properties(testwaylandv2_cinnamon PROPERTIES
+    TIMEOUT 30
+    ENVIRONMENT "XDG_CURRENT_DESKTOP=X-Cinnamon")
+
+add_test(NAME testwaylandv2_non_cinnamon COMMAND testwaylandv2 non-cinnamon)
+set_tests_properties(testwaylandv2_non_cinnamon PROPERTIES
+    TIMEOUT 30
+    ENVIRONMENT "XDG_CURRENT_DESKTOP=sway")
