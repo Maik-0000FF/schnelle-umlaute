@@ -49,6 +49,14 @@ struct SessionEnvInfo {
     // everywhere else, including KDE X11 whose apps still need them. Orthogonal
     // to `mechanism`: this answers "which variables", not "how delivered".
     bool needsImModules = true;
+    // Whether an unset or empty GTK_IM_MODULE is still a configured session.
+    // True only on Cinnamon Wayland: Cinnamon 6.8's cinnamon-session clears
+    // GTK_IM_MODULE and routes GTK apps through muffin's input-method-v2 /
+    // text-input-v3 bridge, whereas older Cinnamon 6.6 lacks input-method-v2
+    // and still needs the full environment.d file on disk. Keeping
+    // needsImModules true preserves the full 4-line payload for 6.6 while
+    // accepting the cleared variable on 6.8.
+    bool allowsMissingGtkImModule = false;
 };
 
 // The ~/.config/environment.d/fcitx5.conf payload for a session, and the single
@@ -69,6 +77,9 @@ inline std::string imEnvironmentdPayload(bool needsImModules) {
 }
 
 namespace session_env_detail {
+
+inline constexpr const char *kFcitxValue = "fcitx";
+inline constexpr const char *kXmodifiersValue = "@im=fcitx";
 
 // Case-insensitive substring match. XDG_CURRENT_DESKTOP is colon-
 // separated per xdg-desktop-spec (e.g. "ubuntu:GNOME"); scanning the
@@ -259,7 +270,38 @@ inline SessionEnvInfo classifySessionEnv(const char *sessionType,
         info.needsImModules = false;
     }
 
+    // Cinnamon Wayland: keep needsImModules true so environment.d still ships
+    // the full 4-line set (Cinnamon 6.6 lacks input-method-v2). Cinnamon 6.8's
+    // cinnamon-session clears GTK_IM_MODULE and bridges GTK apps via muffin's
+    // input-method-v2 / text-input-v3, so accept a missing/empty GTK_IM_MODULE
+    // when checking the live environment.
+    if (sessionType && std::strcmp(sessionType, "wayland") == 0 &&
+        containsCI(currentDesktop, "Cinnamon")) {
+        info.allowsMissingGtkImModule = true;
+    }
+
     return info;
+}
+
+// Check whether the live input-method environment variables satisfy `info`.
+inline bool isSessionEnvConfigured(const SessionEnvInfo &info, const char *gtk,
+                                   const char *qt, const char *xmod) {
+    using session_env_detail::kFcitxValue;
+    using session_env_detail::kXmodifiersValue;
+
+    if (!xmod || std::strcmp(xmod, kXmodifiersValue) != 0) {
+        return false;
+    }
+    if (!info.needsImModules) {
+        return true;
+    }
+    if (info.allowsMissingGtkImModule) {
+        const bool gtkOk =
+            !gtk || *gtk == '\0' || std::strcmp(gtk, kFcitxValue) == 0;
+        return gtkOk && qt && std::strcmp(qt, kFcitxValue) == 0;
+    }
+    return gtk && std::strcmp(gtk, kFcitxValue) == 0 && qt &&
+           std::strcmp(qt, kFcitxValue) == 0;
 }
 
 // Convenience wrapper that reads the environment once.

@@ -117,7 +117,7 @@ To make it permanent, export the variable for your graphical session the way you
 1. Make sure you're switched to "Schnelle Umlaute" input method (<kbd>Ctrl</kbd> + <kbd>Space</kbd>)
 2. Check Fcitx5 is running: `ps aux | grep fcitx5`
 3. Try holding the key longer before pressing Space
-4. Verify environment variables are set: `echo $GTK_IM_MODULE` (should output "fcitx"), if not, run `schnelle-umlaute-setup` and logout/login
+4. Verify environment variables are set: `echo "$GTK_IM_MODULE | $QT_IM_MODULE | $XMODIFIERS"` (should output `fcitx | fcitx | @im=fcitx`). Note that `GTK_IM_MODULE` is intentionally empty on Cinnamon 6.8 Wayland (and on KDE Plasma Wayland, where `QT_IM_MODULE` is also unset), so check `QT_IM_MODULE` and `XMODIFIERS` as well. If the required variables are missing, run `schnelle-umlaute-setup` and logout/login
 5. Check the **App Filter** isn't blocking the current app, see next section
 
 ## Addon doesn't work in a specific app (works elsewhere)
@@ -140,7 +140,7 @@ Setting the mode back to **Disabled** turns the filter off entirely. See [Config
 
 **Symptom:** Each time you launch `schnelle-umlaute-editor`, a modal dialog appears warning that input-method environment variables are not set and offering to create `~/.config/environment.d/fcitx5.conf`.
 
-**Cause:** The dialog runs whenever `GTK_IM_MODULE`, `QT_IM_MODULE` or `XMODIFIERS` are not present (or not `fcitx`) in the running session. Without them the addon does not hook into any application and every setting changed in the editor would silently have no effect, so the editor prompts on every start, not just first run.
+**Cause:** The dialog runs whenever the required input-method variables are missing or wrong in the running session: normally all three of `GTK_IM_MODULE=fcitx`, `QT_IM_MODULE=fcitx`, and `XMODIFIERS=@im=fcitx`. On Cinnamon 6.8 Wayland, `GTK_IM_MODULE` is intentionally cleared by `cinnamon-session`, so only `QT_IM_MODULE` and `XMODIFIERS` are required. On KDE Plasma Wayland, only `XMODIFIERS` is required. Without the required variables the addon does not hook into applications and every setting changed in the editor would silently have no effect, so the editor prompts on every start, not just first run.
 
 **Fix:**
 
@@ -149,7 +149,7 @@ Setting the mode back to **Disabled** turns the filter off entirely. See [Config
   ```bash
   schnelle-umlaute-setup
   ```
-- If you have already logged out / in and the dialog still appears, the variables are not reaching your session. Check with `echo $GTK_IM_MODULE` from a fresh terminal in your graphical session. If empty, your login flow may not read `environment.d`, see the **"Activation pending" dialog** section below for compositor-launched sessions, or the `schnelle-umlaute-setup` section for other non-systemd-login workarounds.
+- If you have already logged out / in and the dialog still appears, the variables are not reaching your session. Check with `echo "$GTK_IM_MODULE | $QT_IM_MODULE | $XMODIFIERS"` from a fresh terminal in your graphical session (keep in mind that `GTK_IM_MODULE` is intentionally cleared by `cinnamon-session` on Cinnamon 6.8 Wayland, so check `QT_IM_MODULE` and `XMODIFIERS` instead, and on KDE Plasma Wayland only `XMODIFIERS` is required). If the required variables are empty, your login flow may not read `environment.d`, see the **"Activation pending" dialog** section below for compositor-launched sessions, or the `schnelle-umlaute-setup` section for other non-systemd-login workarounds.
 
 ## Editor shows an "Activation pending" dialog (Hyprland / sway / other wlroots)
 
