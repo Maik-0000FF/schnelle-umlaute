@@ -23,9 +23,6 @@ QString envDirPath() {
 
 QString envFilePath() { return envDirPath() + QStringLiteral("/fcitx5.conf"); }
 
-constexpr auto kFcitxValue = "fcitx";
-constexpr auto kXmodifiersValue = "@im=fcitx";
-
 // Absolute path of the detected compositor's config file, or empty when this
 // compositor has no single known config (sway/river/...). Shared by the
 // hasValidCompositorConfig() check and the writeCompositorConfig() write so
@@ -58,17 +55,12 @@ bool EnvSetup::isConfigured() const {
     const QByteArray gtk = qgetenv("GTK_IM_MODULE");
     const QByteArray qt = qgetenv("QT_IM_MODULE");
     const QByteArray xmod = qgetenv("XMODIFIERS");
-    if (xmod != kXmodifiersValue) {
-        return false;
-    }
-    // On KDE Plasma Wayland the modules are intentionally absent (see
-    // session_env.h), so XMODIFIERS alone is a configured session. A legacy full
-    // environment still qualifies too, so existing users are not nagged. Every
-    // other desktop requires the modules.
-    if (!fcitx::detectSessionEnv().needsImModules) {
-        return true;
-    }
-    return gtk == kFcitxValue && qt == kFcitxValue;
+    // Delegates the per-desktop rules (KDE Wayland omits GTK/QT; Cinnamon 6.8
+    // Wayland clears GTK_IM_MODULE; every other session requires all three) to
+    // the canonical helper in session_env.h.
+    return fcitx::isSessionEnvConfigured(fcitx::detectSessionEnv(),
+                                         gtk.constData(), qt.constData(),
+                                         xmod.constData());
 }
 
 bool EnvSetup::writeConfig() {

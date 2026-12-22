@@ -13,6 +13,7 @@
 using fcitx::classifySessionEnv;
 using fcitx::EnvMechanism;
 using fcitx::imEnvironmentdPayload;
+using fcitx::isSessionEnvConfigured;
 using fcitx::mergeCompositorEnv;
 
 #define EXPECT(cond)                                                           \
@@ -108,6 +109,87 @@ void testImModulesNeededElsewhere() {
     EXPECT(classifySessionEnv(nullptr, nullptr).needsImModules == true);
 }
 
+// Cinnamon Wayland keeps needsImModules true so environment.d still ships the
+// full 4-line set (needed by Cinnamon 6.6 without input-method-v2), while
+// allowsMissingGtkImModule lets Cinnamon 6.8 pass when cinnamon-session clears
+// GTK_IM_MODULE.
+void testCinnamonWaylandClassification() {
+    for (const char *desktop : {"X-Cinnamon", "Cinnamon"}) {
+        auto info = classifySessionEnv("wayland", desktop);
+        EXPECT(info.mechanism == EnvMechanism::EnvironmentD);
+        EXPECT(info.needsImModules == true);
+        EXPECT(info.allowsMissingGtkImModule == true);
+    }
+
+    auto x11 = classifySessionEnv("x11", "X-Cinnamon");
+    EXPECT(x11.mechanism == EnvMechanism::EnvironmentD);
+    EXPECT(x11.needsImModules == true);
+    EXPECT(x11.allowsMissingGtkImModule == false);
+}
+
+// Non-Cinnamon Wayland sessions must not allow a missing GTK_IM_MODULE.
+void testNonCinnamonWaylandDisallowsMissingGtkImModule() {
+    EXPECT(classifySessionEnv("wayland", "KDE").allowsMissingGtkImModule ==
+           false);
+    EXPECT(classifySessionEnv("wayland", "ubuntu:GNOME")
+               .allowsMissingGtkImModule == false);
+    EXPECT(classifySessionEnv("wayland", "Hyprland").allowsMissingGtkImModule ==
+           false);
+    EXPECT(classifySessionEnv("wayland", "sway").allowsMissingGtkImModule ==
+           false);
+    EXPECT(classifySessionEnv(nullptr, nullptr).allowsMissingGtkImModule ==
+           false);
+}
+
+// Live environment checks per session policy.
+void testIsSessionEnvConfigured() {
+    // KDE Wayland: XMODIFIERS alone suffices; missing/wrong XMODIFIERS fails.
+    const auto kdeWayland = classifySessionEnv("wayland", "KDE");
+    EXPECT(isSessionEnvConfigured(kdeWayland, nullptr, nullptr, "@im=fcitx"));
+    EXPECT(isSessionEnvConfigured(kdeWayland, "", "", "@im=fcitx"));
+    EXPECT(isSessionEnvConfigured(kdeWayland, "fcitx", "fcitx", "@im=fcitx"));
+    EXPECT(!isSessionEnvConfigured(kdeWayland, "fcitx", "fcitx", nullptr));
+    EXPECT(!isSessionEnvConfigured(kdeWayland, "fcitx", "fcitx", ""));
+    EXPECT(!isSessionEnvConfigured(kdeWayland, "fcitx", "fcitx", "@im=ibus"));
+
+    // Cinnamon 6.8 Wayland: missing or empty GTK_IM_MODULE is accepted when
+    // QT_IM_MODULE and XMODIFIERS are set; wrong GTK, missing QT, or missing
+    // XMODIFIERS still fail.
+    const auto cinnamonWayland = classifySessionEnv("wayland", "X-Cinnamon");
+    EXPECT(isSessionEnvConfigured(cinnamonWayland, nullptr, "fcitx",
+                                  "@im=fcitx"));
+    EXPECT(isSessionEnvConfigured(cinnamonWayland, "", "fcitx", "@im=fcitx"));
+    EXPECT(!isSessionEnvConfigured(cinnamonWayland, nullptr, nullptr,
+                                   "@im=fcitx"));
+    EXPECT(!isSessionEnvConfigured(cinnamonWayland, nullptr, "", "@im=fcitx"));
+    EXPECT(!isSessionEnvConfigured(cinnamonWayland, nullptr, "ibus",
+                                   "@im=fcitx"));
+    EXPECT(!isSessionEnvConfigured(cinnamonWayland, "ibus", "fcitx",
+                                   "@im=fcitx"));
+    EXPECT(!isSessionEnvConfigured(cinnamonWayland, nullptr, "fcitx", nullptr));
+
+    // Cinnamon 6.6 Wayland: full set passes too.
+    EXPECT(isSessionEnvConfigured(cinnamonWayland, "fcitx", "fcitx",
+                                  "@im=fcitx"));
+
+    // Cinnamon X11, KDE X11, GNOME Wayland, Hyprland, sway, and unknown default
+    // require all three variables.
+    for (const auto &info : {
+             classifySessionEnv("x11", "X-Cinnamon"),
+             classifySessionEnv("x11", "KDE"),
+             classifySessionEnv("wayland", "ubuntu:GNOME"),
+             classifySessionEnv("wayland", "Hyprland"),
+             classifySessionEnv("wayland", "sway"),
+             classifySessionEnv(nullptr, nullptr),
+         }) {
+        EXPECT(!isSessionEnvConfigured(info, nullptr, "fcitx", "@im=fcitx"));
+        EXPECT(!isSessionEnvConfigured(info, "", "fcitx", "@im=fcitx"));
+        EXPECT(!isSessionEnvConfigured(info, "fcitx", nullptr, "@im=fcitx"));
+        EXPECT(!isSessionEnvConfigured(info, "fcitx", "fcitx", nullptr));
+        EXPECT(isSessionEnvConfigured(info, "fcitx", "fcitx", "@im=fcitx"));
+    }
+}
+
 // The environment.d payload: the full set keeps GTK/QT, the reduced set drops
 // them; both always carry XMODIFIERS and GLFW_IM_MODULE.
 void testImEnvironmentdPayload() {
@@ -197,6 +279,9 @@ int main() {
     testSessionTypeOnlyLabels();
     testKdeWaylandDropsImModules();
     testImModulesNeededElsewhere();
+    testCinnamonWaylandClassification();
+    testNonCinnamonWaylandDisallowsMissingGtkImModule();
+    testIsSessionEnvConfigured();
     testImEnvironmentdPayload();
     testMergeIntoEmptyFile();
     testMergeAllPresentIsNoOp();

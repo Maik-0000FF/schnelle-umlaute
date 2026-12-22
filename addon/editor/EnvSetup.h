@@ -18,11 +18,15 @@ class EnvSetup : public QObject {
 public:
     explicit EnvSetup(QObject *parent = nullptr);
 
-    // True when GTK_IM_MODULE, QT_IM_MODULE and XMODIFIERS in the
-    // current process environment all carry the fcitx values. Reads
-    // the process environment, which on systemd-managed logins
-    // reflects the contents of ~/.config/environment.d/*.conf at
-    // session start.
+    // True when the current process environment satisfies the session-aware
+    // check delegated to fcitx::isSessionEnvConfigured(): XMODIFIERS must be
+    // "@im=fcitx" everywhere, QT_IM_MODULE must be "fcitx" wherever
+    // needsImModules is true (all sessions except KDE Plasma Wayland), and
+    // GTK_IM_MODULE must be "fcitx" except on KDE Plasma Wayland and Cinnamon
+    // Wayland (where an unset or empty GTK_IM_MODULE is accepted because
+    // Cinnamon 6.8's cinnamon-session clears it). Reads the process
+    // environment, which on systemd-managed logins reflects the contents of
+    // ~/.config/environment.d/*.conf at session start.
     Q_INVOKABLE bool isConfigured() const;
 
     // Writes ~/.config/environment.d/fcitx5.conf with the canonical
