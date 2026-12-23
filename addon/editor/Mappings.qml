@@ -93,6 +93,15 @@ Item {
             property int currentRow: -1
             currentIndex: -1
             highlightFollowsCurrentItem: false
+            // Stay at the top when the cards above the rows appear or change their
+            // height. Newer Qt does that by itself; Qt 6.4 would open the page
+            // below the cards, without any rows.
+            property real _lastOriginY: 0
+            onOriginYChanged: {
+                if (listView.contentY === listView._lastOriginY)
+                    Qt.callLater(listView.positionViewAtBeginning);
+                listView._lastOriginY = listView.originY;
+            }
             property int _revealSeq: 0
             property int _revealIndex: -1
             property int _revealRetries: 0
