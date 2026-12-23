@@ -130,6 +130,8 @@ private Q_SLOTS:
     void init();
     void cleanup();
 
+    void opensAtTheTop();
+    void openingShowsRows();
     void wheelScrollsCardsAndRows();
     void onlyNearbyRowsExist();
     void hoverHighlightsRow();
@@ -138,6 +140,8 @@ private Q_SLOTS:
 
     void tabShowsEveryControl();
     void arrowKeysKeepRowVisible();
+    void arrowKeyJumpsFromTopToFarRow_data();
+    void arrowKeyJumpsFromTopToFarRow();
     void altArrowMovesRow();
     void editingKeepsPosition_data();
     void editingKeepsPosition();
@@ -190,6 +194,23 @@ void TestMappingsPage::cleanup() {
 }
 
 // --- Scrolling and mouse ---
+
+void TestMappingsPage::opensAtTheTop() {
+    QVERIFY(open());
+    QCOMPARE(ui_->scrollY(), ui_->number("originY"));
+    QVERIFY(qAbs(ui_->top(ui_->header())) < 1);
+    QTRY_VERIFY(!ui_->rows().isEmpty());
+}
+
+// In a window with room below the cards the rows are there without scrolling.
+void TestMappingsPage::openingShowsRows() {
+    QVERIFY(open());
+    ui_->window()->resize(ui_->window()->width(),
+                          ui_->window()->height() + qRound(ui_->height()));
+    QTRY_VERIFY(ui_->isFullyVisible(ui_->row("a")));
+    QTRY_VERIFY(ui_->isFullyVisible(ui_->row("b")));
+    QCOMPARE(ui_->scrollY(), ui_->number("originY"));
+}
 
 void TestMappingsPage::wheelScrollsCardsAndRows() {
     QVERIFY(open());
@@ -294,6 +315,36 @@ void TestMappingsPage::arrowKeysKeepRowVisible() {
     // The last row is the end.
     ui_->key(Qt::Key_Down);
     QCOMPARE(ui_->currentRow(), ui_->count() - 1);
+}
+
+void TestMappingsPage::arrowKeyJumpsFromTopToFarRow_data() {
+    QTest::addColumn<bool>("mixedHeights");
+    QTest::newRow("even heights") << false;
+    QTest::newRow("mixed heights") << true;
+}
+
+// The list keeps to the top while its start moves. That must not undo a jump
+// away from the top.
+void TestMappingsPage::arrowKeyJumpsFromTopToFarRow() {
+    QFETCH(bool, mixedHeights);
+    if (mixedHeights) {
+        writeFile("mappings.txt", mixedRows());
+    }
+    QVERIFY(open());
+    const QStringList keys = {"k", "C", "Y"};
+    for (const QString &key : keys) {
+        QVERIFY(ui_->scrollRowTo(key, ui_->height() / 2));
+        ui_->click(EditorUi::freeSpot(ui_->row(key)));
+        QTRY_COMPARE(ui_->currentRow(), ui_->indexOf(key));
+        QTRY_VERIFY(ui_->listHasFocus());
+        ui_->scrollToTop();
+        QVERIFY(qAbs(ui_->top(ui_->header())) < 1);
+        ui_->key(Qt::Key_Down);
+        ui_->settle();
+        const QString current = ui_->keyAt(ui_->currentRow());
+        QCOMPARE(ui_->currentRow(), ui_->indexOf(key) + 1);
+        QVERIFY2(ui_->isFullyVisible(ui_->row(current)), qPrintable(current));
+    }
 }
 
 void TestMappingsPage::altArrowMovesRow() {
