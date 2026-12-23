@@ -195,7 +195,13 @@ Item {
         // per-chip DropArea). A drop from another mapping moves the variant here.
         DropArea {
             id: rowDrop
+            // Reach to the middle of the gap between two rows, so a chip released
+            // there lands in one of them instead of snapping back.
+            readonly property real halfRowGap:
+                root.view ? root.view.spacing / 2 : 0
             anchors.fill: parent
+            anchors.topMargin: -halfRowGap
+            anchors.bottomMargin: -halfRowGap
             // A foreign-chip drag over the row's empty space, derived from the
             // reliable containsDrag property (not enter/exit events, which can leak
             // and leave the highlight stuck), so foreignDragCount stays balanced.
