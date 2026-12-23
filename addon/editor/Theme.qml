@@ -162,6 +162,10 @@ QtObject {
     readonly property int spacingLg: 16
     readonly property int spacingXl: 24
 
+    // Minimum scrollable page content width before horizontal scrolling kicks in,
+    // shared by Settings and Mappings via ScrollPage.
+    readonly property int pageMinWidth: 484
+
     readonly property int animShort: 150
     readonly property int animMed:   220
     // How long the snackbar stays up after its last show(). Named because it is
