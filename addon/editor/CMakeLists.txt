@@ -8,8 +8,11 @@ if(COMMAND qt_policy)
     qt_policy(SET QTP0004 NEW)
 endif()
 
-set(EDITOR_SRCS
-    main.cpp
+# The interface and its models live in a static library, so the UI tests can
+# create the same window as the program. The program itself only adds the
+# command line and the single-instance handling.
+set(EDITOR_UI_SRCS
+    EditorWindow.cpp
     EnvSetup.cpp
     KeyComboUtil.cpp
     MappingListModel.cpp
@@ -17,14 +20,13 @@ set(EDITOR_SRCS
     OverlayDBusClient.cpp
     ProfileListModel.cpp
     SettingsModel.cpp
-    SingleInstance.cpp
     TabFocusTracker.h
     keycombo.cpp
 )
 
-qt_add_executable(schnelle-umlaute-editor ${EDITOR_SRCS})
+qt_add_library(schnelle-umlaute-editor-ui STATIC ${EDITOR_UI_SRCS})
 
-set_target_properties(schnelle-umlaute-editor PROPERTIES
+set_target_properties(schnelle-umlaute-editor-ui PROPERTIES
     AUTOMOC TRUE
 )
 
@@ -32,7 +34,7 @@ set_source_files_properties(Theme.qml PROPERTIES
     QT_QML_SINGLETON_TYPE TRUE
 )
 
-qt_add_qml_module(schnelle-umlaute-editor
+qt_add_qml_module(schnelle-umlaute-editor-ui
     URI SchnelleUmlaute
     VERSION 1.0
     # Pin the QML resource prefix to /qt/qml on every Qt version. This is the
@@ -81,7 +83,10 @@ qt_add_qml_module(schnelle-umlaute-editor
         assets/schnelle-umlaute-icon.png
 )
 
-target_link_libraries(schnelle-umlaute-editor PRIVATE
+target_include_directories(schnelle-umlaute-editor-ui PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR})
+
+target_link_libraries(schnelle-umlaute-editor-ui PUBLIC
     Qt6::Core
     Qt6::DBus
     Qt6::Gui
@@ -95,7 +100,7 @@ target_link_libraries(schnelle-umlaute-editor PRIVATE
     schnelle-umlaute-paletteplugin
 )
 
-target_compile_options(schnelle-umlaute-editor PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(schnelle-umlaute-editor-ui PRIVATE -Wall -Wextra -Wpedantic)
 # QT_NO_KEYWORDS forces use of Q_SIGNALS / Q_SLOTS / Q_EMIT / Q_FOREACH in
 # our own Qt code (MappingListModel / SettingsModel already use these
 # exclusively, so no source change is needed). The reason this matters is
@@ -105,15 +110,33 @@ target_compile_options(schnelle-umlaute-editor PRIVATE -Wall -Wextra -Wpedantic)
 # under the default macro set silently destroys those declarations through
 # preprocessor substitution. With QT_NO_KEYWORDS the macros stay namespaced,
 # so future editor refactors don't run into a preprocessor wall.
-target_compile_definitions(schnelle-umlaute-editor PRIVATE QT_NO_KEYWORDS)
+target_compile_definitions(schnelle-umlaute-editor-ui PRIVATE QT_NO_KEYWORDS)
 
 # Absolute install path of the bundled presets, baked in as the last-resort
 # fallback for preset_paths.h::presetsDir() when neither the binary-relative
 # path nor XDG resolves (e.g. an unusual prefix). The primary resolution stays
 # runtime (binary-relative + XDG), so this only needs to be correct, not the
 # only source.
-target_compile_definitions(schnelle-umlaute-editor PRIVATE
+target_compile_definitions(schnelle-umlaute-editor-ui PRIVATE
     SCHNELLE_UMLAUTE_PRESETS_DIR="${CMAKE_INSTALL_FULL_DATADIR}/schnelle-umlaute/presets")
+
+qt_add_executable(schnelle-umlaute-editor
+    main.cpp
+    SingleInstance.cpp
+)
+
+set_target_properties(schnelle-umlaute-editor PROPERTIES
+    AUTOMOC TRUE
+)
+
+# The plugin target registers the static QML module (import SchnelleUmlaute).
+target_link_libraries(schnelle-umlaute-editor PRIVATE
+    schnelle-umlaute-editor-ui
+    schnelle-umlaute-editor-uiplugin
+)
+
+target_compile_options(schnelle-umlaute-editor PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_definitions(schnelle-umlaute-editor PRIVATE QT_NO_KEYWORDS)
 
 install(TARGETS schnelle-umlaute-editor
         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
