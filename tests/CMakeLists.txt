@@ -11,6 +11,10 @@ pkg_check_modules(XKBCommon REQUIRED IMPORTED_TARGET xkbcommon)
 # OverlayController.h, QSignalSpy for verifying signal emission).
 find_package(Qt${QT_MAJOR_VERSION} REQUIRED COMPONENTS DBus Test)
 
+# The editor UI library links these; imported targets are only visible in the
+# directory that looked them up.
+find_package(Qt6 REQUIRED COMPONENTS Gui Qml Quick QuickControls2)
+
 configure_file(testdir.h.in ${CMAKE_CURRENT_BINARY_DIR}/testdir.h @ONLY)
 
 add_subdirectory(addon)
@@ -460,3 +464,22 @@ add_test(NAME testwaylandv2_non_cinnamon COMMAND testwaylandv2 non-cinnamon)
 set_tests_properties(testwaylandv2_non_cinnamon PROPERTIES
     TIMEOUT 30
     ENVIRONMENT "XDG_CURRENT_DESKTOP=sway")
+
+# UI test for the editor's Mappings page. Opens the real editor window on the
+# offscreen platform and drives it with simulated input; see the file header
+# for how it stays away from the user's setup. qt_add_executable instead of
+# add_executable, so static QML plugins are linked in on every Qt version.
+qt_add_executable(testmappingspage testmappingspage.cpp test_editor_ui.h)
+set_target_properties(testmappingspage PROPERTIES AUTOMOC ON)
+target_include_directories(testmappingspage PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(testmappingspage PRIVATE ${SU_TEST_WARN_FLAGS})
+target_compile_definitions(testmappingspage PRIVATE QT_NO_KEYWORDS)
+target_link_libraries(testmappingspage PRIVATE
+    schnelle-umlaute-editor-ui
+    schnelle-umlaute-editor-uiplugin
+    Qt6::Test)
+add_test(NAME testmappingspage COMMAND testmappingspage)
+# Far longer than the other tests: every case opens a window, and rows are
+# dragged across the whole list. Sanitizer builds need several times as long.
+set_tests_properties(testmappingspage PROPERTIES TIMEOUT 600)
