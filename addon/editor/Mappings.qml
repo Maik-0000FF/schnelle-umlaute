@@ -53,6 +53,12 @@ Item {
             // (see MappingRow.dropTarget).
             property bool chipDragging: false
             property Item draggedChip: null
+            onDraggedChipChanged: {
+                if (listView.draggedChip)
+                    listView.beginDragScroll(
+                        listView.chipCenterY(listView.draggedChip),
+                        listView.dragScrollMargin);
+            }
             readonly property int draggedRowIndex:
                 rowDragArea.dragStarted ? rowDragArea.pendingRowIndex : -1
             readonly property int activeDragRowIndex: rowDragArea.pendingRowIndex
@@ -61,6 +67,20 @@ Item {
             readonly property int dragScrollMargin: 40
             readonly property int dragScrollStep: 12
             readonly property int dragScrollIntervalMs: 16
+            // Auto-scroll in one direction is armed once the drag has moved
+            // that way by dragScrollArmDistance, so a drag that merely starts
+            // next to an edge does not scroll. It stays armed until the drag
+            // ends. Chips need a longer way than rows, because they are also
+            // dragged sideways and drift up or down on the way.
+            property real dragScrollArmDistance: 0
+            property real dragScrollMinY: 0
+            property real dragScrollMaxY: 0
+            property bool dragScrollUpArmed: false
+            property bool dragScrollDownArmed: false
+            // Top of the first mapping row, right below the header cards.
+            readonly property real firstRowY: listView.headerItem
+                ? listView.headerItem.y + listView.headerItem.height
+                : listView.originY
             readonly property bool listHasFocus: listFocusTarget.activeFocus
             readonly property int revealSettleIntervalMs: 20
             readonly property int revealRetryCount: 4
@@ -185,25 +205,67 @@ Item {
                                                  bottom - listView.height);
             }
 
+            function chipCenterY(chip) {
+                return chip.mapToItem(listView, chip.width / 2,
+                                      chip.height / 2).y;
+            }
+
+            function beginDragScroll(viewportY, armDistance) {
+                listView.dragScrollArmDistance = armDistance;
+                listView.dragScrollMinY = viewportY;
+                listView.dragScrollMaxY = viewportY;
+                listView.dragScrollUpArmed = false;
+                listView.dragScrollDownArmed = false;
+            }
+
             function nextDragScrollY(viewportY) {
-                const maxContentY = listView.maxScrollY();
-                if (viewportY < listView.dragScrollMargin)
-                    return Math.max(listView.originY,
-                                    listView.contentY
-                                        - listView.dragScrollStep);
-                if (viewportY > listView.height - listView.dragScrollMargin)
-                    return Math.min(maxContentY,
+                if (listView.dragScrollUpArmed
+                    && viewportY < listView.dragScrollMargin)
+                    // Stop at the first row: the header has no drop target.
+                    // Never scroll down if the header is already in view.
+                    return Math.min(listView.contentY,
+                                    Math.max(listView.firstRowY,
+                                             listView.contentY
+                                                 - listView.dragScrollStep));
+                if (listView.dragScrollDownArmed
+                    && viewportY > listView.height - listView.dragScrollMargin)
+                    return Math.min(listView.maxScrollY(),
                                     listView.contentY
                                         + listView.dragScrollStep);
                 return listView.contentY;
+            }
+
+            // One auto-scroll step for a chip or row drag at viewportY.
+            // Returns whether the page moved.
+            function dragScrollStepAt(viewportY) {
+                listView.dragScrollMinY =
+                    Math.min(listView.dragScrollMinY, viewportY);
+                listView.dragScrollMaxY =
+                    Math.max(listView.dragScrollMaxY, viewportY);
+                if (listView.dragScrollMaxY - viewportY
+                    >= listView.dragScrollArmDistance)
+                    listView.dragScrollUpArmed = true;
+                if (viewportY - listView.dragScrollMinY
+                    >= listView.dragScrollArmDistance)
+                    listView.dragScrollDownArmed = true;
+                const next = listView.nextDragScrollY(viewportY);
+                if (next === listView.contentY)
+                    return false;
+                listView.contentY = next;
+                return true;
             }
 
             function updateRowDragTarget(viewYInViewport) {
                 const from = listView.draggedRowIndex;
                 if (from < 0 || !root.mappingsModel || listView.count <= 1)
                     return;
+                // Beyond an edge, use the row at that edge: moving the dragged
+                // row out of view makes ListView shift its rows and the drag
+                // jump back and forth.
+                const visibleY = Math.max(
+                    0, Math.min(listView.height - 1, viewYInViewport));
                 const contentPos = listView.mapToItem(
-                    listView.contentItem, listView.width / 2, viewYInViewport);
+                    listView.contentItem, listView.width / 2, visibleY);
                 const pointerY = contentPos.y;
                 const draggedItem = listView.itemAtIndex(from);
                 if (draggedItem && draggedItem.height > 0)
@@ -214,13 +276,10 @@ Item {
 
                 let target = listView.indexAt(contentPos.x, pointerY);
                 if (target < 0) {
-                    const headerBottom = listView.headerItem
-                        ? listView.headerItem.y + listView.headerItem.height
-                        : listView.originY;
                     const footerTop = listView.footerItem
                         ? listView.footerItem.y
                         : (listView.originY + listView.contentHeight);
-                    if (pointerY < headerBottom)
+                    if (pointerY < listView.firstRowY)
                         target = 0;
                     else if (pointerY >= footerTop)
                         target = listView.count - 1;
@@ -286,12 +345,8 @@ Item {
                 onTriggered: {
                     if (listView.chipDragging && listView.draggedChip !== null) {
                         const chip = listView.draggedChip;
-                        const center = chip.mapToItem(listView,
-                                                      chip.width / 2,
-                                                      chip.height / 2);
-                        const next = listView.nextDragScrollY(center.y);
-                        if (next !== listView.contentY) {
-                            listView.contentY = next;
+                        if (listView.dragScrollStepAt(
+                                listView.chipCenterY(chip))) {
                             // Re-evaluate DropArea hit-testing under the
                             // stationary dragged chip after scrolling.
                             chip.y += 1;
@@ -299,11 +354,8 @@ Item {
                         }
                     } else if (listView.draggedRowIndex >= 0) {
                         const y = listView.rowDragViewY;
-                        const next = listView.nextDragScrollY(y);
-                        if (next !== listView.contentY) {
-                            listView.contentY = next;
+                        if (listView.dragScrollStepAt(y))
                             listView.updateRowDragTarget(y);
-                        }
                     }
                 }
             }
@@ -319,10 +371,7 @@ Item {
                 x: Theme.spacingLg
                 width: scroll.contentWidth - Theme.spacingLg * 2
                 readonly property real topY:
-                    (listView.headerItem
-                        ? listView.headerItem.y + listView.headerItem.height
-                        : listView.originY)
-                    - Theme.spacingSm
+                    listView.firstRowY - Theme.spacingSm
                 readonly property real bottomY:
                     listView.originY + listView.contentHeight - Theme.spacingLg
                 y: topY
@@ -872,14 +921,15 @@ Item {
 
     // Owns row-handle dragging outside the ListView delegates so scrolling the
     // source row off-screen (and recycling its delegate) during a long upward
-    // or downward drag never cancels the gesture. Leaves hoverEnabled false and
-    // sets no cursorShape so row hover, chips, and cursors underneath stay
-    // untouched.
+    // or downward drag never cancels the gesture. Leaves hoverEnabled false so
+    // row and chip hover stay untouched, and resets cursorShape because a
+    // MouseArea otherwise shows its own arrow cursor over everything below it.
     MouseArea {
         id: rowDragArea
         anchors.fill: scroll
         acceptedButtons: Qt.LeftButton
         hoverEnabled: false
+        cursorShape: undefined
         preventStealing: pendingRowIndex >= 0
 
         property int pendingRowIndex: -1
@@ -928,6 +978,7 @@ Item {
                 const threshold = Qt.styleHints.startDragDistance;
                 if (dx * dx + dy * dy < threshold * threshold)
                     return;
+                listView.beginDragScroll(pressViewY, threshold);
                 dragStarted = true;
             }
             listView.rowDragViewY = viewPos.y;
