@@ -13,7 +13,8 @@ h=₴
 k=₭
 l=₤,₾
 m=₼,₥
-n=₦
+# Ӿ is the Nano (XNO) sign (U+04FE), not the Cyrillic letter
+n=₦,Ӿ
 p=£,₱,₧,₰
 r=₹,₽,៛,﷼,₨
 s=$,₪
